@@ -13,7 +13,25 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Deploy over SSH
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Package source
+        run: git archive --format=tar.gz -o deploy.tar.gz HEAD
+
+      - name: Upload source to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          source: deploy.tar.gz
+          target: /opt/knowledge-base
+          overwrite: true
+          timeout: 120s
+
+      - name: Build and start services
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.SSH_HOST }}
@@ -25,19 +43,8 @@ jobs:
           script: |
             set -e
             cd /opt/knowledge-base
-            ok=0
-            for i in 1 2 3 4 5; do
-              if git fetch origin main && git pull --ff-only origin main; then
-                ok=1
-                break
-              fi
-              echo "git pull failed, retry $i"
-              sleep 10
-            done
-            if [ "$ok" != "1" ]; then
-              echo "git pull failed after retries"
-              exit 1
-            fi
+            tar -xzf deploy.tar.gz
+            rm -f deploy.tar.gz
             docker build -t knowledge-base-app:latest .
             docker compose build frontend
             docker compose up -d --pull never --remove-orphans
