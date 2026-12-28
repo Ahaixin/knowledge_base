@@ -15,11 +15,12 @@ RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g; s|security.debian.org|mirrors
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple uv==0.13.7
 
 COPY pyproject.toml uv.lock ./
 # 从锁文件导出依赖，跳过 CUDA 版 torch/nvidia 包，改用 PyTorch CPU wheel，
 # 避免在无 GPU 的 Linux 服务器上拉取数 GB 的 CUDA 运行库（镜像体积大幅减小）。
+ENV UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
 RUN uv export --frozen --no-dev --no-hashes --no-emit-project -o /tmp/requirements.txt \
     && grep -vE '^(torch|torchaudio|torchvision|nvidia-)' /tmp/requirements.txt > /tmp/requirements-notorch.txt \
     && uv venv --python 3.13 /app/.venv \
