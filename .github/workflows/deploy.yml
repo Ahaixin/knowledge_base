@@ -25,7 +25,18 @@ jobs:
           script: |
             set -e
             cd /opt/knowledge-base
-            git fetch origin main
-            git pull --ff-only origin main
+            ok=0
+            for i in 1 2 3 4 5; do
+              if git fetch origin main && git pull --ff-only origin main; then
+                ok=1
+                break
+              fi
+              echo "git pull failed, retry $i"
+              sleep 10
+            done
+            if [ "$ok" != "1" ]; then
+              echo "git pull failed after retries"
+              exit 1
+            fi
             docker compose up -d --build --pull never --remove-orphans
             docker compose ps
