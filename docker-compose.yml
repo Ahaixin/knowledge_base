@@ -10,7 +10,7 @@ services:
     container_name: kb-mongo
     restart: unless-stopped
     ports:
-      - "127.0.0.1:27017:27017"
+      - "27017:27017"
     volumes:
       - kb-mongo-data:/data/db
     healthcheck:
@@ -26,8 +26,8 @@ services:
     restart: unless-stopped
     command: server /data --console-address ":9001"
     ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
+      - "9000:9000"
+      - "9001:9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
@@ -77,8 +77,8 @@ services:
       MINIO_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-minioadmin}
       MINIO_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:-minioadmin}
     ports:
-      - "127.0.0.1:19530:19530"
-      - "127.0.0.1:9091:9091"
+      - "19530:19530"
+      - "9091:9091"
     depends_on:
       etcd:
         condition: service_healthy
@@ -94,7 +94,6 @@ services:
 
   # ---------- 导入服务（:8000） ----------
   import-service:
-    image: knowledge-base-app:latest
     build: .
     container_name: kb-import-service
     restart: unless-stopped
@@ -136,7 +135,6 @@ services:
 
   # ---------- 查询服务（:8001） ----------
   query-service:
-    image: knowledge-base-app:latest
     build: .
     container_name: kb-query-service
     restart: unless-stopped
