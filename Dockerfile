@@ -18,11 +18,18 @@ RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g; s|security.debian.org|mirrors
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --python 3.13
+# 从锁文件导出依赖，跳过 CUDA 版 torch/nvidia 包，改用 PyTorch CPU wheel，
+# 避免在无 GPU 的 Linux 服务器上拉取数 GB 的 CUDA 运行库（镜像体积大幅减小）。
+RUN uv export --frozen --no-dev --no-hashes --no-emit-project -o /tmp/requirements.txt \
+    && grep -vE '^(torch|torchaudio|torchvision|nvidia-)' /tmp/requirements.txt > /tmp/requirements-notorch.txt \
+    && uv venv --python 3.13 /app/.venv \
+    && uv pip install --python /app/.venv/bin/python --no-cache -r /tmp/requirements-notorch.txt \
+    && uv pip install --python /app/.venv/bin/python --no-cache --torch-backend cpu torch==2.10.0 torchvision==0.25.0 torchaudio==2.10.0 \
+    && rm -f /tmp/requirements.txt /tmp/requirements-notorch.txt
 
 COPY app ./app
 COPY prompts ./prompts
-COPY doc ./doc
+RUN mkdir -p /app/doc
 
 ENV PATH="/app/.venv/bin:$PATH"
 
