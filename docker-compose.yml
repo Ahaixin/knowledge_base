@@ -94,6 +94,7 @@ services:
 
   # ---------- 导入服务（:8000） ----------
   import-service:
+    image: knowledge-base-app:latest
     build: .
     container_name: kb-import-service
     restart: unless-stopped
@@ -135,6 +136,7 @@ services:
 
   # ---------- 查询服务（:8001） ----------
   query-service:
+    image: knowledge-base-app:latest
     build: .
     container_name: kb-query-service
     restart: unless-stopped

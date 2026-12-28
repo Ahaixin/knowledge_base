@@ -38,5 +38,7 @@ jobs:
               echo "git pull failed after retries"
               exit 1
             fi
-            docker compose up -d --build --pull never --remove-orphans
+            docker build -t knowledge-base-app:latest .
+            docker compose build frontend
+            docker compose up -d --pull never --remove-orphans
             docker compose ps
