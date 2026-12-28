@@ -1,0 +1,189 @@
+# 掌柜智库知识库问答系统 - 本地一键启动编排
+# 用法：docker compose up -d --build
+# 依赖镜像：mongo:7 / minio/minio:latest / milvusdb/milvus:v2.6.10 / etcd:3.5.18
+#           python:3.13-slim（应用服务基于项目 Dockerfile 构建）
+
+services:
+  # ---------- 会话历史数据库 ----------
+  mongo:
+    image: mongo:7
+    container_name: kb-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - kb-mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ---------- 对象存储（原始 PDF / 手册图片） ----------
+  minio:
+    image: minio/minio:latest
+    container_name: kb-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    volumes:
+      - kb-minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ---------- Milvus 依赖：etcd ----------
+  etcd:
+    image: etcd:3.5.18
+    container_name: kb-etcd
+    restart: unless-stopped
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    entrypoint: ["/opt/bitnami/etcd/bin/etcd"]
+    command: >
+      --advertise-client-urls=http://kb-etcd:2379
+      --listen-client-urls=http://0.0.0.0:2379
+      --data-dir=/etcd
+    user: root
+    volumes:
+      - kb-etcd-data:/etcd
+    healthcheck:
+      test: ["CMD", "/opt/bitnami/etcd/bin/etcdctl", "--endpoints=http://127.0.0.1:2379", "endpoint", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ---------- Milvus 向量数据库（standalone） ----------
+  milvus:
+    image: milvusdb/milvus:v2.6.10
+    container_name: kb-milvus
+    restart: unless-stopped
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: kb-etcd:2379
+      MINIO_ADDRESS: kb-minio:9000
+      MINIO_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+    ports:
+      - "19530:19530"
+      - "9091:9091"
+    depends_on:
+      etcd:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    volumes:
+      - kb-milvus-data:/var/lib/milvus
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
+  # ---------- 导入服务（:8000） ----------
+  import-service:
+    build: .
+    container_name: kb-import-service
+    restart: unless-stopped
+    # 源码内 uvicorn.run 写死 host=127.0.0.1，容器内只监听 loopback，
+    # Docker Desktop 端口转发无法到达；此处直接以 0.0.0.0 启动同一 app 对象
+    command: ["python", "-c", "import uvicorn; from app.import_process.api.file_import_service import app; uvicorn.run(app, host='0.0.0.0', port=8000)"]
+    env_file:
+      - .env
+    environment:
+      # 覆盖 .env 中的远程地址，指向 compose 内部服务
+      MILVUS_URL: http://kb-milvus:19530
+      MINIO_ENDPOINT: kb-minio:9000
+      # 预签名图片 URL 的对外地址（浏览器可达），局域网/服务器部署时改为服务器 IP:9000
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-127.0.0.1:9000}
+      MONGO_URL: mongodb://kb-mongo:27017
+      MINIO_SECURE: "False"
+      PROJECT_ROOT: /app
+      # .env 中的路径是 Windows 本机路径，容器内改用 Linux 路径并持久化模型缓存
+      BGE_M3_PATH: /models/modelscope/BAAI/bge-m3
+      BGE_RERANKER_LARGE: /models/modelscope/BAAI/bge-reranker-large
+      HF_HOME: /models/hf
+      MODELSCOPE_CACHE: /models/modelscope
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./app:/app/app
+      - ./prompts:/app/prompts
+      - ./doc:/app/doc
+      - ./output:/app/output
+      - ./logs:/app/logs
+      - kb-models:/models
+    depends_on:
+      milvus:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+
+  # ---------- 查询服务（:8001） ----------
+  query-service:
+    build: .
+    container_name: kb-query-service
+    restart: unless-stopped
+    command: ["python", "-c", "import uvicorn; from app.query_process.api.query_service import app; uvicorn.run(app, host='0.0.0.0', port=8001)"]
+    env_file:
+      - .env
+    environment:
+      MILVUS_URL: http://kb-milvus:19530
+      MINIO_ENDPOINT: kb-minio:9000
+      # 预签名图片 URL 的对外地址（浏览器可达），局域网/服务器部署时改为服务器 IP:9000
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-127.0.0.1:9000}
+      MONGO_URL: mongodb://kb-mongo:27017
+      MINIO_SECURE: "False"
+      PROJECT_ROOT: /app
+      BGE_M3_PATH: /models/modelscope/BAAI/bge-m3
+      BGE_RERANKER_LARGE: /models/modelscope/BAAI/bge-reranker-large
+      HF_HOME: /models/hf
+      MODELSCOPE_CACHE: /models/modelscope
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - ./app:/app/app
+      - ./prompts:/app/prompts
+      - ./doc:/app/doc
+      - ./output:/app/output
+      - ./logs:/app/logs
+      - kb-models:/models
+    depends_on:
+      milvus:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+
+  # ---------- React 前端 + Nginx 统一入口（:80） ----------
+  frontend:
+    build: ./frontend
+    container_name: kb-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - import-service
+      - query-service
+
+volumes:
+  kb-mongo-data:
+  kb-minio-data:
+  kb-etcd-data:
+  kb-milvus-data:
+  kb-models:
